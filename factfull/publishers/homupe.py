@@ -35,6 +35,7 @@ _CAT_PODCAST = _validate_category("Podcast")
 _CAT_BOOK_GUIDE = _validate_category("Book Guide")
 _CAT_SYNTHESIS = _validate_category("Synthesis")
 _CAT_RESEARCH = _validate_category("Research")
+_CAT_ARXIV_DIGEST = _validate_category("arXiv Digest")
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path

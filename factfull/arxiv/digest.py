@@ -146,7 +146,7 @@ def render_digest_markdown(digest: DigestResult, kg_src: str) -> str:
 ---
 date: {digest.date}
 categories:
-  - Research
+  - arXiv Digest
 tags:
 {tags_yaml}
 ---

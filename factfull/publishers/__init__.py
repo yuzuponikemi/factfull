@@ -6,4 +6,5 @@ ALLOWED_CATEGORIES: tuple[str, ...] = (
     "Synthesis",
     "Book Guide",
     "Research",
+    "arXiv Digest",
 )
