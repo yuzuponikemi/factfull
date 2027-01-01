@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
+from .evidence import quote_in_source
 from .indexer import Chunk
 from . import llm
 
@@ -37,6 +38,7 @@ class VerificationResult:
     verdict: Verdict
     reason: str
     evidence: list[str]  # 使用した証拠パッセージ
+    quote: str = ""  # 決め手の引用（require_quote=True で、原文にあると確かめたものだけ）
 
 
 _PROMPT_TEMPLATE = """\
@@ -60,11 +62,23 @@ _PROMPT_TEMPLATE = """\
 """
 
 
+_QUOTE_PROMPT = """
+## 追加の指示
+JSON に "quote" を加えてください。判定の決め手になる1文を、証拠パッセージから一字一句そのまま（訳さない・省略しない）。
+{{"verdict": "...", "reason": "...", "quote": "..."}}
+"""
+
+
 def verify(
     claim: str,
     evidence_chunks: list[Chunk],
+    require_quote: bool = False,
 ) -> VerificationResult:
-    """クレームを証拠と照合して VerificationResult を返す。"""
+    """クレームを証拠と照合して VerificationResult を返す。
+
+    require_quote=True のとき、決め手の引用を出させて証拠の原文と機械で照合する。
+    引用が原文に無ければ、どんな判定でも unverifiable に落とす。
+    """
     if not evidence_chunks:
         return VerificationResult(
             claim=claim,
@@ -79,15 +93,34 @@ def verify(
     )
 
     prompt = _PROMPT_TEMPLATE.format(claim=claim, evidence=evidence_block)
+    if require_quote:
+        prompt += _QUOTE_PROMPT.format()
     raw = llm.call(prompt, num_ctx=8192)
 
     verdict, reason = _parse_verdict(raw)
+    quote = ""
+    if require_quote and verdict is not Verdict.UNVERIFIABLE:
+        quote = _parse_quote(raw)
+        if not any(quote_in_source(quote, t) for t in evidence_texts):
+            reason = f"（引用が原文に無いため {verdict.value} を取り消し）{reason}"
+            verdict, quote = Verdict.UNVERIFIABLE, ""
     return VerificationResult(
         claim=claim,
         verdict=verdict,
         reason=reason,
         evidence=evidence_texts,
+        quote=quote,
     )
+
+
+def _parse_quote(text: str) -> str:
+    import json as _json
+
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    try:
+        return str(_json.loads(m.group()).get("quote") or "") if m else ""
+    except (_json.JSONDecodeError, AttributeError):
+        return ""
 
 
 def _parse_verdict(text: str) -> tuple[Verdict, str]:
@@ -104,16 +137,11 @@ def _parse_verdict(text: str) -> tuple[Verdict, str]:
         except _json.JSONDecodeError:
             pass
 
-    # フォールバック: テキストからキーワード検索
-    text_lower = text.lower()
-    if "contradicted" in text_lower:
-        verdict = Verdict.CONTRADICTED
-    elif "partial" in text_lower:
-        verdict = Verdict.PARTIAL
-    elif "supported" in text_lower:
-        verdict = Verdict.SUPPORTED
-    else:
-        verdict = Verdict.UNVERIFIABLE
+    # フォールバック: 壊れた JSON からは "verdict": "..." の形だけを読む。
+    # 文中の単語で決めると「contradicted ではない」を contradicted と読んでしまう。
+    m = re.search(r"""["']?verdict["']?\s*[:：]\s*["']?([a-z]+)""", text, re.IGNORECASE)
+    value = m.group(1).lower() if m else ""
+    verdict = Verdict(value) if value in Verdict._value2member_map_ else Verdict.UNVERIFIABLE
 
     # reason は最初の文を使う
     first_sentence = text.split("。")[0].strip() if "。" in text else text[:100]
